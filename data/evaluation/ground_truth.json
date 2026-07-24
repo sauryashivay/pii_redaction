@@ -1,0 +1,22 @@
+[
+  {
+    "text": "Email: user@example.com",
+    "expected_types": ["EMAIL"]
+  },
+  {
+    "text": "Phone: +91 98765 43210",
+    "expected_types": ["PHONE"]
+  },
+  {
+    "text": "Date of Birth: 14/07/1999",
+    "expected_types": ["DOB"]
+  },
+  {
+    "text": "IP address: 192.168.1.10",
+    "expected_types": ["IP_ADDRESS"]
+  },
+  {
+    "text": "Ticket number 9876543210",
+    "expected_types": []
+  }
+]

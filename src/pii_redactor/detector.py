@@ -1,109 +1,129 @@
+import re
+
 import spacy
-from presidio_analyzer import AnalyzerEngine
-
-from .models import DetectedEntity
-from .recognizers import detect_regex_entities
-
-
-PRESIDIO_ENTITIES = [
-    "PERSON",
-    "EMAIL_ADDRESS",
-    "PHONE_NUMBER",
-    "CREDIT_CARD",
-    "IP_ADDRESS",
-    "US_SSN",
-    "LOCATION",
-]
 
 
 class PiiDetector:
-    """Combine Presidio, spaCy and custom regex detection."""
-
     def __init__(self) -> None:
-        self.analyzer = AnalyzerEngine()
         self.nlp = spacy.load("en_core_web_sm")
 
-    def detect_with_presidio(
-        self,
-        text: str,
-    ) -> list[DetectedEntity]:
-        results = self.analyzer.analyze(
-            text=text,
-            language="en",
-            entities=PRESIDIO_ENTITIES,
-        )
+        self.patterns = {
+            "EMAIL": re.compile(
+                r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"
+            ),
+            "PHONE": re.compile(
+                r"(?<!\d)(?:\+91[\s-]?)?[6-9]\d{4}[\s-]?\d{5}(?!\d)"
+            ),
+            "SSN": re.compile(
+                r"\b\d{3}-\d{2}-\d{4}\b"
+            ),
+            "CREDIT_CARD": re.compile(
+                r"(?<!\d)(?:\d[ -]?){13,19}(?!\d)"
+            ),
+            "IP_ADDRESS": re.compile(
+                r"\b(?:25[0-5]|2[0-4]\d|1?\d?\d)"
+                r"(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}\b"
+            ),
+            "DOB": re.compile(
+                r"\b(?:0?[1-9]|[12]\d|3[01])"
+                r"[-/.](?:0?[1-9]|1[0-2])"
+                r"[-/.](?:19|20)\d{2}\b"
+            ),
+        }
 
-        entities: list[DetectedEntity] = []
+    def detect(self, text: str) -> list[dict]:
+        entities: list[dict] = []
 
-        for result in results:
-            entities.append(
-                DetectedEntity(
-                    entity_type=result.entity_type,
-                    text=text[result.start:result.end],
-                    start=result.start,
-                    end=result.end,
-                    score=result.score,
-                    detection_method="presidio",
+        for entity_type, pattern in self.patterns.items():
+            for match in pattern.finditer(text):
+                if entity_type == "PHONE":
+                    context = text[
+                        max(0, match.start() - 30):
+                        min(len(text), match.end() + 30)
+                    ].lower()
+
+                    blocked_words = [
+                        "ticket",
+                        "order",
+                        "invoice",
+                        "serial",
+                        "reference",
+                    ]
+
+                    if any(word in context for word in blocked_words):
+                        continue
+
+                if entity_type == "DOB":
+                    context = text[
+                        max(0, match.start() - 30):
+                        min(len(text), match.end() + 30)
+                    ].lower()
+
+                    dob_words = [
+                        "date of birth",
+                        "dob",
+                        "birth date",
+                        "born",
+                    ]
+
+                    if not any(word in context for word in dob_words):
+                        continue
+
+                entities.append(
+                    {
+                        "type": entity_type,
+                        "text": match.group(),
+                        "start": match.start(),
+                        "end": match.end(),
+                    }
                 )
-            )
 
-        return entities
+        doc = self.nlp(text)
 
-    def detect_organizations(
-        self,
-        text: str,
-    ) -> list[DetectedEntity]:
-        document = self.nlp(text)
-        entities: list[DetectedEntity] = []
+        for item in doc.ents:
+            mapped_type = None
 
-        for item in document.ents:
-            if item.label_ != "ORG":
-                continue
+            if item.label_ == "PERSON":
+                mapped_type = "PERSON"
 
-            entities.append(
-                DetectedEntity(
-                    entity_type="COMPANY",
-                    text=item.text,
-                    start=item.start_char,
-                    end=item.end_char,
-                    score=0.75,
-                    detection_method="spacy_ner",
+            elif item.label_ == "ORG":
+                mapped_type = "COMPANY"
+
+            elif item.label_ in {"GPE", "LOC", "FAC"}:
+                mapped_type = "ADDRESS"
+
+            if mapped_type:
+                entities.append(
+                    {
+                        "type": mapped_type,
+                        "text": item.text,
+                        "start": item.start_char,
+                        "end": item.end_char,
+                    }
                 )
-            )
 
-        return entities
+        return self.remove_overlaps(entities)
 
     @staticmethod
-    def resolve_overlaps(
-        entities: list[DetectedEntity],
-    ) -> list[DetectedEntity]:
-        ranked = sorted(
+    def remove_overlaps(entities: list[dict]) -> list[dict]:
+        entities = sorted(
             entities,
             key=lambda item: (
-                -item.score,
-                -(item.end - item.start),
+                item["start"],
+                -(item["end"] - item["start"]),
             ),
         )
 
-        accepted: list[DetectedEntity] = []
+        result = []
 
-        for candidate in ranked:
+        for entity in entities:
             overlaps = any(
-                candidate.start < existing.end
-                and candidate.end > existing.start
-                for existing in accepted
+                entity["start"] < existing["end"]
+                and entity["end"] > existing["start"]
+                for existing in result
             )
 
             if not overlaps:
-                accepted.append(candidate)
+                result.append(entity)
 
-        return sorted(accepted, key=lambda item: item.start)
-
-    def detect(self, text: str) -> list[DetectedEntity]:
-        combined = [
-            *detect_regex_entities(text),
-            *self.detect_with_presidio(text),
-            *self.detect_organizations(text),
-        ]
-
-        return self.resolve_overlaps(combined)
+        return result

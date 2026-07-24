@@ -1,44 +1,52 @@
 import argparse
 
-from src.pii_redactor.pipeline import RedactionPipeline
+from src.pii_redactor.detector import PiiDetector
+from src.pii_redactor.document_utils import (
+    extract_text,
+    save_as_docx,
+)
+from src.pii_redactor.redactor import PiiRedactor
 
 
-def parse_arguments() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(
-        description="Replace PII in PDF and DOCX documents."
-    )
+def main() -> None:
+    parser = argparse.ArgumentParser()
 
     parser.add_argument(
         "--input",
         required=True,
-        help="Path to the source PDF or DOCX file.",
     )
 
     parser.add_argument(
         "--output",
         required=True,
-        help="Path for the redacted DOCX file.",
     )
 
-    return parser.parse_args()
+    args = parser.parse_args()
 
+    detector = PiiDetector()
+    redactor = PiiRedactor()
 
-def main() -> None:
-    arguments = parse_arguments()
+    text_blocks = extract_text(args.input)
+    redacted_blocks = []
 
-    pipeline = RedactionPipeline()
+    total_entities = 0
 
-    counts = pipeline.process(
-        input_path=arguments.input,
-        output_path=arguments.output,
+    for text in text_blocks:
+        entities = detector.detect(text)
+        total_entities += len(entities)
+
+        redacted_blocks.append(
+            redactor.redact(text, entities)
+        )
+
+    save_as_docx(
+        redacted_blocks,
+        args.output,
     )
 
-    print("Redaction completed successfully.")
-    print(f"Output: {arguments.output}")
-    print("Detected entity counts:")
-
-    for entity_type, count in sorted(counts.items()):
-        print(f"  {entity_type}: {count}")
+    print("Redaction completed.")
+    print(f"Detected entities: {total_entities}")
+    print(f"Output saved to: {args.output}")
 
 
 if __name__ == "__main__":
