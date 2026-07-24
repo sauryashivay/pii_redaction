@@ -1,0 +1,28 @@
+# Python cache
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Virtual environment
+.venv/
+venv/
+
+# IDE files
+.vscode/
+.idea/
+
+# Environment variables
+.env
+
+# Real input documents may contain PII
+data/input/*
+!data/input/.gitkeep
+
+# Generated redacted documents
+data/output/*
+!data/output/.gitkeep
+
+# Temporary upload files
+temp/
+*.tmp
+~$*.docx
